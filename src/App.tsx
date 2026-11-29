@@ -163,6 +163,7 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const invoicesRef = useRef<Invoice[]>(invoices);
   const studioConfigRef = useRef<StudioConfig>(studioConfig);
+  const hasBootstrappedRef = useRef<boolean>(false);
 
   useEffect(() => {
     invoicesRef.current = invoices;
@@ -208,6 +209,15 @@ export default function App() {
         setInvoices(currentInvoices);
       }
 
+      // Hydrate from server-side ledger first so a fresh browser doesn't overwrite saved studio settings (e.g. IFSC) with defaults
+      const existingServer = await fetchServerLedger();
+      if (!active) return;
+
+      if (existingServer?.studioConfig) {
+        currentConfig = { ...currentConfig, ...existingServer.studioConfig };
+        setStudioConfig(currentConfig);
+      }
+
       // Sync with server-side ledger so invoices created in Browser A appear in Browser B
       const serverData = await syncServerLedger(
         currentConfig,
@@ -221,6 +231,7 @@ export default function App() {
         recordDeletedInvoiceIds(serverData.deletedInvoiceIds);
       }
       if (serverData.studioConfig) {
+        studioConfigRef.current = { ...studioConfigRef.current, ...serverData.studioConfig };
         setStudioConfig((curr) => ({ ...curr, ...serverData.studioConfig }));
       }
       if (Array.isArray(serverData.invoices)) {
@@ -236,9 +247,12 @@ export default function App() {
           return merged;
         });
       }
+      hasBootstrappedRef.current = true;
     };
 
-    bootstrapPersistence();
+    bootstrapPersistence().finally(() => {
+      hasBootstrappedRef.current = true;
+    });
 
     // Poll every 5 seconds to keep multiple open browsers in sync
     const interval = setInterval(async () => {
@@ -247,6 +261,16 @@ export default function App() {
       if (!active || !serverData) return;
       if (Array.isArray(serverData.deletedInvoiceIds) && serverData.deletedInvoiceIds.length > 0) {
         recordDeletedInvoiceIds(serverData.deletedInvoiceIds);
+      }
+      if (serverData.studioConfig) {
+        setStudioConfig((curr) => {
+          const next = { ...curr, ...serverData.studioConfig };
+          if (JSON.stringify(next) !== JSON.stringify(curr)) {
+            studioConfigRef.current = next;
+            return next;
+          }
+          return curr;
+        });
       }
       if (Array.isArray(serverData.invoices)) {
         setInvoices((curr) => {
@@ -347,7 +371,7 @@ export default function App() {
 
   useEffect(() => {
     saveInvoices(invoices);
-    if (invoices.length > 0) {
+    if (hasBootstrappedRef.current && invoices.length > 0) {
       syncServerLedger(studioConfigRef.current, invoices, 'merge', loadDeletedInvoiceIds());
     }
   }, [invoices]);
@@ -607,33 +631,148 @@ export default function App() {
     setEditorSubView('split');
   };
 
+  const handleSaveStudioConfig = useCallback((nextConfig: StudioConfig) => {
+    const prevConfig = studioConfigRef.current;
+    const normalizedConfig: StudioConfig = {
+      ...nextConfig,
+      ifscCode: (nextConfig.ifscCode || '').trim().toUpperCase(),
+      pan: (nextConfig.pan || '').trim().toUpperCase(),
+    };
+
+    studioConfigRef.current = normalizedConfig;
+    setStudioConfig(normalizedConfig);
+    saveStudioConfig(normalizedConfig);
+    void saveStudioConfigToFirestore(normalizedConfig).catch(() => {});
+
+    // Propagate updated studio settlement defaults (especially IFSC) to existing invoices
+    // that still carry the previous studio default or an empty value
+    const nowIso = new Date().toISOString();
+    const updatedInvoices = invoicesRef.current.map((inv) => {
+      const bd = inv.bankDetails || {
+        bankName: '',
+        accountName: '',
+        accountNumber: '',
+        ifscCode: '',
+        upiId: '',
+      };
+
+      let changed = false;
+      const nextBank = { ...bd };
+
+      const shouldUpdateField = (
+        invVal: string,
+        prevDefault: string,
+        nextDefault: string,
+        fallbackLegacy?: string
+      ) => {
+        if (!nextDefault || prevDefault === nextDefault) return false;
+        const cleanInv = (invVal || '').trim();
+        return (
+          cleanInv === '' ||
+          cleanInv.toUpperCase() === (prevDefault || '').trim().toUpperCase() ||
+          (fallbackLegacy ? cleanInv.toUpperCase() === fallbackLegacy.toUpperCase() : false)
+        );
+      };
+
+      if (
+        shouldUpdateField(
+          bd.ifscCode,
+          prevConfig.ifscCode,
+          normalizedConfig.ifscCode,
+          DEFAULT_STUDIO_CONFIG.ifscCode
+        )
+      ) {
+        nextBank.ifscCode = normalizedConfig.ifscCode;
+        changed = true;
+      }
+      if (shouldUpdateField(bd.bankName, prevConfig.bankName, normalizedConfig.bankName)) {
+        nextBank.bankName = normalizedConfig.bankName;
+        changed = true;
+      }
+      if (
+        shouldUpdateField(bd.accountName, prevConfig.accountName, normalizedConfig.accountName)
+      ) {
+        nextBank.accountName = normalizedConfig.accountName;
+        changed = true;
+      }
+      if (
+        shouldUpdateField(
+          bd.accountNumber,
+          prevConfig.accountNumber,
+          normalizedConfig.accountNumber
+        )
+      ) {
+        nextBank.accountNumber = normalizedConfig.accountNumber;
+        changed = true;
+      }
+      if (shouldUpdateField(bd.upiId, prevConfig.upiId, normalizedConfig.upiId)) {
+        nextBank.upiId = normalizedConfig.upiId;
+        changed = true;
+      }
+
+      if (!changed) return inv;
+      const nextInv: Invoice = {
+        ...inv,
+        bankDetails: nextBank,
+        updatedAt: nowIso,
+      };
+      void saveInvoiceToFirestore(nextInv).catch(() => {});
+      return nextInv;
+    });
+
+    setInvoices(updatedInvoices);
+    void syncServerLedger(
+      normalizedConfig,
+      updatedInvoices,
+      'merge',
+      loadDeletedInvoiceIds()
+    );
+    showToast('Studio settings and settlement details saved');
+  }, []);
+
   const handleSaveInvoice = useCallback((updated: Invoice, options?: { isAutoSave?: boolean }) => {
+    const stamped: Invoice = {
+      ...updated,
+      bankDetails: {
+        ...updated.bankDetails,
+        ifscCode: (updated.bankDetails?.ifscCode || '').toUpperCase(),
+      },
+      updatedAt: new Date().toISOString(),
+    };
     setInvoices((prev) => {
-      const exists = prev.some((inv) => inv.id === updated.id);
+      const exists = prev.some((inv) => inv.id === stamped.id);
       const nextList = exists
-        ? prev.map((inv) => (inv.id === updated.id ? updated : inv))
-        : [updated, ...prev];
-      syncServerLedger(studioConfigRef.current, nextList, 'merge');
+        ? prev.map((inv) => (inv.id === stamped.id ? stamped : inv))
+        : [stamped, ...prev];
+      syncServerLedger(studioConfigRef.current, nextList, 'merge', loadDeletedInvoiceIds());
       return nextList;
     });
-    saveInvoiceToFirestore(updated);
-    setActiveInvoiceId(updated.id);
+    saveInvoiceToFirestore(stamped);
+    setActiveInvoiceId(stamped.id);
     if (!options?.isAutoSave) {
-      showToast(`Invoice ${updated.invoiceNo} saved`);
+      showToast(`Invoice ${stamped.invoiceNo} saved`);
     }
   }, []);
 
   // Real-time synchronization while typing for live bill
   const handleLiveUpdate = useCallback((updated: Invoice) => {
+    const stamped: Invoice = {
+      ...updated,
+      bankDetails: {
+        ...updated.bankDetails,
+        ifscCode: (updated.bankDetails?.ifscCode || '').toUpperCase(),
+      },
+      updatedAt: new Date().toISOString(),
+    };
     setInvoices((prev) => {
-      const exists = prev.some((inv) => inv.id === updated.id);
+      const exists = prev.some((inv) => inv.id === stamped.id);
       if (exists) {
-        return prev.map((inv) => (inv.id === updated.id ? updated : inv));
+        return prev.map((inv) => (inv.id === stamped.id ? stamped : inv));
       }
-      return [updated, ...prev];
+      return [stamped, ...prev];
     });
-    saveInvoiceToFirestore(updated);
-    setActiveInvoiceId(updated.id);
+    saveInvoiceToFirestore(stamped);
+    setActiveInvoiceId(stamped.id);
   }, []);
 
   const handleDuplicateInvoice = (inv: Invoice) => {
@@ -1137,10 +1276,7 @@ export default function App() {
           {activeTab === 'settings' && (
             <SettingsPage
               config={studioConfig}
-              onSaveConfig={(cfg) => {
-                setStudioConfig(cfg);
-                showToast('Studio settings and branding saved');
-              }}
+              onSaveConfig={handleSaveStudioConfig}
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
               onResetData={() => setIsResetModalOpen(true)}
@@ -1389,10 +1525,7 @@ export default function App() {
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         config={studioConfig}
-        onSaveConfig={(cfg) => {
-          setStudioConfig(cfg);
-          showToast('Studio settings and branding saved');
-        }}
+        onSaveConfig={handleSaveStudioConfig}
       />
 
       {/* Apple-Style Non-blocking Reset Confirmation Dialog */}

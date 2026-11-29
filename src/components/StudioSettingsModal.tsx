@@ -1,4 +1,4 @@
-import { useState, ChangeEvent } from 'react';
+import { useState, useEffect, ChangeEvent } from 'react';
 import type { StudioConfig } from '../types/invoice.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { X, Save, Upload, RotateCcw, Building, CreditCard, FileCheck, Target } from 'lucide-react';
@@ -18,6 +18,13 @@ export function StudioSettingsModal({
 }: StudioSettingsModalProps) {
   const [formData, setFormData] = useState<StudioConfig>({ ...config });
   const [logoPreview, setLogoPreview] = useState<string | undefined>(config.logoDataUrl);
+
+  useEffect(() => {
+    if (isOpen) {
+      setFormData({ ...config });
+      setLogoPreview(config.logoDataUrl);
+    }
+  }, [config, isOpen]);
 
   if (!isOpen) return null;
 
@@ -335,9 +342,10 @@ export function StudioSettingsModal({
                   type="text"
                   value={formData.ifscCode}
                   onChange={(e) =>
-                    setFormData({ ...formData, ifscCode: e.target.value })
+                    setFormData({ ...formData, ifscCode: e.target.value.toUpperCase() })
                   }
-                  className="w-full px-3 py-2 bg-[#2C3330] border border-[#ACBEA3]/40 rounded-xl text-xs font-space-mono text-[#F8F4ED] focus:border-[#FFA400] outline-none"
+                  placeholder="e.g. PUNB0123400"
+                  className="w-full px-3 py-2 bg-[#2C3330] border border-[#ACBEA3]/40 rounded-xl text-xs font-space-mono uppercase text-[#F8F4ED] focus:border-[#FFA400] outline-none"
                 />
               </div>
 

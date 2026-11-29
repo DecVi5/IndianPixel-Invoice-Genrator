@@ -1,4 +1,4 @@
-import { useState, ChangeEvent, FormEvent } from 'react';
+import { useState, useEffect, ChangeEvent, FormEvent } from 'react';
 import type { StudioConfig } from '../types/invoice.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import {
@@ -64,6 +64,11 @@ export function SettingsPage({
   const [formData, setFormData] = useState<StudioConfig>({ ...config });
   const [logoPreview, setLogoPreview] = useState<string | undefined>(config.logoDataUrl);
   const [saveSuccess, setSaveSuccess] = useState(false);
+
+  useEffect(() => {
+    setFormData({ ...config });
+    setLogoPreview(config.logoDataUrl);
+  }, [config]);
 
   const handleLogoUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -584,7 +589,10 @@ export function SettingsPage({
               <input
                 type="text"
                 value={formData.ifscCode}
-                onChange={(e) => setFormData({ ...formData, ifscCode: e.target.value })}
+                onChange={(e) =>
+                  setFormData({ ...formData, ifscCode: e.target.value.toUpperCase() })
+                }
+                placeholder="e.g. PUNB0123400"
                 className={`w-full px-3 py-2 rounded-xl text-xs font-space-mono uppercase outline-none transition-colors ${
                   isDarkMode
                     ? 'bg-white/[0.05] border border-white/15 text-white focus:border-[#FFA400]'

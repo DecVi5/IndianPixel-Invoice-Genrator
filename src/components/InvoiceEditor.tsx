@@ -2157,7 +2157,7 @@ export function InvoiceEditor({
           </h3>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <div>
             <label className="block text-[10px] font-montserrat font-bold text-[#ACBEA3] uppercase mb-1">
               BANK NAME
@@ -2169,7 +2169,29 @@ export function InvoiceEditor({
                 const val = e.target.value;
                 const updated = {
                   ...current,
+                  updatedAt: new Date().toISOString(),
                   bankDetails: { ...current.bankDetails, bankName: val },
+                };
+                setCurrent(updated);
+                onLiveUpdate?.(updated);
+              }}
+              className="w-full px-2.5 py-1.5 bg-[#2C3330] border border-[#ACBEA3]/35 rounded-xl text-xs text-[#F8F4ED] focus:border-[#FFA400] outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-montserrat font-bold text-[#ACBEA3] uppercase mb-1">
+              ACCOUNT HOLDER / PAYEE
+            </label>
+            <input
+              type="text"
+              value={current.bankDetails.accountName}
+              onChange={(e) => {
+                const val = e.target.value;
+                const updated = {
+                  ...current,
+                  updatedAt: new Date().toISOString(),
+                  bankDetails: { ...current.bankDetails, accountName: val },
                 };
                 setCurrent(updated);
                 onLiveUpdate?.(updated);
@@ -2189,6 +2211,7 @@ export function InvoiceEditor({
                 const val = e.target.value;
                 const updated = {
                   ...current,
+                  updatedAt: new Date().toISOString(),
                   bankDetails: {
                     ...current.bankDetails,
                     accountNumber: val,
@@ -2203,6 +2226,31 @@ export function InvoiceEditor({
 
           <div>
             <label className="block text-[10px] font-montserrat font-bold text-[#ACBEA3] uppercase mb-1">
+              IFSC CODE
+            </label>
+            <input
+              type="text"
+              value={current.bankDetails.ifscCode}
+              onChange={(e) => {
+                const val = e.target.value.toUpperCase();
+                const updated = {
+                  ...current,
+                  updatedAt: new Date().toISOString(),
+                  bankDetails: {
+                    ...current.bankDetails,
+                    ifscCode: val,
+                  },
+                };
+                setCurrent(updated);
+                onLiveUpdate?.(updated);
+              }}
+              placeholder="e.g. PUNB0123400"
+              className="w-full px-2.5 py-1.5 bg-[#2C3330] border border-[#ACBEA3]/35 rounded-xl text-xs font-space-mono uppercase text-[#F8F4ED] placeholder-[#ACBEA3]/45 focus:border-[#FFA400] outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-[10px] font-montserrat font-bold text-[#ACBEA3] uppercase mb-1">
               UPI ID (VPA) FOR QR CODE
             </label>
             <input
@@ -2212,6 +2260,7 @@ export function InvoiceEditor({
                 const val = e.target.value;
                 const updated = {
                   ...current,
+                  updatedAt: new Date().toISOString(),
                   bankDetails: { ...current.bankDetails, upiId: val },
                 };
                 setCurrent(updated);
@@ -2232,7 +2281,11 @@ export function InvoiceEditor({
             value={current.termsAndConditions}
             onChange={(e) => {
               const val = e.target.value;
-              const updated = { ...current, termsAndConditions: val };
+              const updated = {
+                ...current,
+                updatedAt: new Date().toISOString(),
+                termsAndConditions: val,
+              };
               setCurrent(updated);
               onLiveUpdate?.(updated);
             }}
